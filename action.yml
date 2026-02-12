@@ -1,0 +1,397 @@
+name: 'AccessLint'
+description: 'Run AccessLint accessibility analysis on iOS Swift projects in CI. Supports Team tier cloud features.'
+author: 'AccessLint'
+
+branding:
+  icon: 'eye'
+  color: 'blue'
+
+inputs:
+  path:
+    description: 'Path to analyze'
+    required: false
+    default: '.'
+  fail-on:
+    description: 'Minimum severity to fail on (blocker, major, minor, info)'
+    required: false
+    default: 'major'
+  license-key:
+    description: 'AccessLint Team license key for cloud features'
+    required: false
+  api-url:
+    description: 'API endpoint (default: https://api.accesslint.app)'
+    required: false
+    default: 'https://api.accesslint.app'
+  version:
+    description: 'AccessLint CLI version to install'
+    required: false
+    default: 'latest'
+
+outputs:
+  findings-count:
+    description: 'Total number of findings'
+    value: ${{ steps.analyze.outputs.findings-count }}
+  blocker-count:
+    description: 'Number of blocker-severity findings'
+    value: ${{ steps.analyze.outputs.blocker-count }}
+  major-count:
+    description: 'Number of major-severity findings'
+    value: ${{ steps.analyze.outputs.major-count }}
+  minor-count:
+    description: 'Number of minor-severity findings'
+    value: ${{ steps.analyze.outputs.minor-count }}
+  info-count:
+    description: 'Number of info-severity findings'
+    value: ${{ steps.analyze.outputs.info-count }}
+  exit-code:
+    description: 'Exit code from analysis (0=pass, 1=warnings below threshold, 2=fail)'
+    value: ${{ steps.threshold.outputs.exit-code }}
+  report-path:
+    description: 'Path to the JSON findings report'
+    value: ${{ steps.analyze.outputs.report-path }}
+
+runs:
+  using: 'composite'
+  steps:
+    # ------------------------------------------------------------------
+    # Step 1: Install AccessLint CLI from GitHub Releases
+    # ------------------------------------------------------------------
+    - name: Install AccessLint CLI
+      id: install
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+
+        REPO="SyncTek-LLC/AccessLint-Distribution"
+        INSTALL_DIR="${RUNNER_TEMP}/accesslint-bin"
+        mkdir -p "${INSTALL_DIR}"
+
+        # Resolve version tag
+        if [ "${INPUT_VERSION}" = "latest" ]; then
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download/accesslint"
+          echo "Downloading latest AccessLint release..."
+        else
+          # Normalise: accept both "1.3.0" and "v1.3.0"
+          TAG="${INPUT_VERSION}"
+          [[ "${TAG}" != v* ]] && TAG="v${TAG}"
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/accesslint"
+          echo "Downloading AccessLint ${TAG}..."
+        fi
+
+        # Download the universal macOS binary
+        HTTP_CODE=$(curl -sL -w '%{http_code}' -o "${INSTALL_DIR}/accesslint" "${DOWNLOAD_URL}")
+        if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+          echo "::error::Failed to download AccessLint binary (HTTP ${HTTP_CODE}) from ${DOWNLOAD_URL}"
+          exit 1
+        fi
+
+        chmod +x "${INSTALL_DIR}/accesslint"
+
+        # Verify it executes
+        if ! "${INSTALL_DIR}/accesslint" --version 2>/dev/null; then
+          echo "::warning::Could not verify AccessLint version (binary may still be functional)"
+        fi
+
+        # Add to PATH for subsequent steps
+        echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
+        echo "install-dir=${INSTALL_DIR}" >> "${GITHUB_OUTPUT}"
+        echo "AccessLint installed to ${INSTALL_DIR}"
+
+    # ------------------------------------------------------------------
+    # Step 2: Run analysis
+    # ------------------------------------------------------------------
+    - name: Run AccessLint Analysis
+      id: analyze
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+
+        REPORT_DIR="${GITHUB_WORKSPACE}/accesslint-reports"
+        mkdir -p "${REPORT_DIR}"
+
+        # Build the command
+        CMD=( accesslint analyze )
+        CMD+=( --path "${INPUT_PATH}" )
+        CMD+=( --format json )
+        CMD+=( --format md )
+        CMD+=( --output "${REPORT_DIR}" )
+        CMD+=( --fail-on "${INPUT_FAIL_ON}" )
+        CMD+=( --relative-paths )
+        CMD+=( --ci )
+
+        echo "Running: ${CMD[*]}"
+
+        # Run analysis — capture exit code without failing the step yet
+        set +e
+        "${CMD[@]}" 2>&1
+        EXIT_CODE=$?
+        set -e
+
+        echo "exit-code=${EXIT_CODE}" >> "${GITHUB_OUTPUT}"
+        echo "report-path=${REPORT_DIR}/findings.json" >> "${GITHUB_OUTPUT}"
+
+        # Parse the JSON report for severity counts
+        FINDINGS_JSON="${REPORT_DIR}/findings.json"
+        if [ -f "${FINDINGS_JSON}" ]; then
+          TOTAL=$(jq 'length' "${FINDINGS_JSON}")
+          BLOCKER=$(jq '[.[] | select(.severity == "blocker")] | length' "${FINDINGS_JSON}")
+          MAJOR=$(jq '[.[] | select(.severity == "major")] | length' "${FINDINGS_JSON}")
+          MINOR=$(jq '[.[] | select(.severity == "minor")] | length' "${FINDINGS_JSON}")
+          INFO=$(jq '[.[] | select(.severity == "info")] | length' "${FINDINGS_JSON}")
+        else
+          TOTAL=0; BLOCKER=0; MAJOR=0; MINOR=0; INFO=0
+        fi
+
+        echo "findings-count=${TOTAL}" >> "${GITHUB_OUTPUT}"
+        echo "blocker-count=${BLOCKER}" >> "${GITHUB_OUTPUT}"
+        echo "major-count=${MAJOR}" >> "${GITHUB_OUTPUT}"
+        echo "minor-count=${MINOR}" >> "${GITHUB_OUTPUT}"
+        echo "info-count=${INFO}" >> "${GITHUB_OUTPUT}"
+
+        echo "Analysis complete: ${TOTAL} findings (${BLOCKER} blocker, ${MAJOR} major, ${MINOR} minor, ${INFO} info)"
+
+    # ------------------------------------------------------------------
+    # Step 3: Push findings to AccessLint Cloud (Team tier)
+    # ------------------------------------------------------------------
+    - name: Push findings to AccessLint Cloud
+      if: inputs.license-key != ''
+      shell: bash
+      env:
+        INPUT_LICENSE_KEY: ${{ inputs.license-key }}
+        INPUT_API_URL: ${{ inputs.api-url }}
+        REPORT_PATH: ${{ steps.analyze.outputs.report-path }}
+      run: |
+        set -euo pipefail
+
+        if [ ! -f "${REPORT_PATH}" ]; then
+          echo "::warning::No findings report found, skipping cloud push"
+          exit 0
+        fi
+
+        echo "Pushing findings to AccessLint Cloud..."
+
+        # Use the CLI's built-in team push if available, fall back to direct API call
+        if accesslint team push --help >/dev/null 2>&1; then
+          accesslint team push \
+            --findings "${REPORT_PATH}" \
+            --license-key "${INPUT_LICENSE_KEY}" \
+            --api-url "${INPUT_API_URL}" \
+            --ci-provider github \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref "${GITHUB_REF}" \
+            --sha "${GITHUB_SHA}" \
+            --run-id "${GITHUB_RUN_ID}" \
+          || echo "::warning::Cloud push failed (non-fatal)"
+        else
+          # Direct API fallback
+          HTTP_CODE=$(curl -sL -w '%{http_code}' -o /tmp/push-response.json \
+            -X POST "${INPUT_API_URL}/v1/findings" \
+            -H "Authorization: Bearer ${INPUT_LICENSE_KEY}" \
+            -H "Content-Type: application/json" \
+            -d @- <<PAYLOAD
+        {
+          "repository": "${GITHUB_REPOSITORY}",
+          "ref": "${GITHUB_REF}",
+          "sha": "${GITHUB_SHA}",
+          "run_id": "${GITHUB_RUN_ID}",
+          "ci_provider": "github",
+          "findings": $(cat "${REPORT_PATH}")
+        }
+        PAYLOAD
+          )
+          if [ "${HTTP_CODE}" -ge 200 ] && [ "${HTTP_CODE}" -lt 300 ]; then
+            echo "Findings pushed to AccessLint Cloud successfully"
+          else
+            echo "::warning::Cloud push returned HTTP ${HTTP_CODE} (non-fatal)"
+            cat /tmp/push-response.json 2>/dev/null || true
+          fi
+        fi
+
+    # ------------------------------------------------------------------
+    # Step 4: Post GitHub Step Summary
+    # ------------------------------------------------------------------
+    - name: Generate Step Summary
+      if: always()
+      shell: bash
+      env:
+        TOTAL: ${{ steps.analyze.outputs.findings-count }}
+        BLOCKER: ${{ steps.analyze.outputs.blocker-count }}
+        MAJOR: ${{ steps.analyze.outputs.major-count }}
+        MINOR: ${{ steps.analyze.outputs.minor-count }}
+        INFO: ${{ steps.analyze.outputs.info-count }}
+        EXIT_CODE: ${{ steps.analyze.outputs.exit-code }}
+        REPORT_PATH: ${{ steps.analyze.outputs.report-path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+
+        {
+          echo "## AccessLint Accessibility Report"
+          echo ""
+
+          # Status badge
+          if [ "${EXIT_CODE}" = "0" ]; then
+            echo "**Status:** Passed"
+          elif [ "${EXIT_CODE}" = "1" ]; then
+            echo "**Status:** Warnings (below \`--fail-on ${INPUT_FAIL_ON}\` threshold)"
+          else
+            echo "**Status:** Failed (findings at or above \`${INPUT_FAIL_ON}\` severity)"
+          fi
+          echo ""
+
+          # Summary table
+          echo "| Severity | Count |"
+          echo "|----------|------:|"
+          echo "| Blocker  | ${BLOCKER} |"
+          echo "| Major    | ${MAJOR} |"
+          echo "| Minor    | ${MINOR} |"
+          echo "| Info     | ${INFO} |"
+          echo "| **Total** | **${TOTAL}** |"
+          echo ""
+
+          # Top findings
+          if [ -f "${REPORT_PATH}" ] && [ "${TOTAL}" -gt 0 ]; then
+            echo "### Top Findings"
+            echo ""
+            jq -r '
+              .[:10] | .[] |
+              "- **[\(.severity | ascii_upcase)]** \(.title) — `\(.location.file | split("/") | last):\(.location.start_line)`"
+            ' "${REPORT_PATH}" 2>/dev/null || true
+
+            if [ "${TOTAL}" -gt 10 ]; then
+              echo ""
+              echo "_...and $((TOTAL - 10)) more. See the full report in artifacts._"
+            fi
+          fi
+
+          echo ""
+          echo "---"
+          echo "_Generated by [AccessLint](https://github.com/SyncTek-LLC/accesslint-action) GitHub Action_"
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+    # ------------------------------------------------------------------
+    # Step 5: Post PR comment (if in a pull request context)
+    # ------------------------------------------------------------------
+    - name: Comment on PR
+      if: always() && github.event_name == 'pull_request'
+      uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+      env:
+        TOTAL: ${{ steps.analyze.outputs.findings-count }}
+        BLOCKER: ${{ steps.analyze.outputs.blocker-count }}
+        MAJOR: ${{ steps.analyze.outputs.major-count }}
+        MINOR: ${{ steps.analyze.outputs.minor-count }}
+        INFO: ${{ steps.analyze.outputs.info-count }}
+        EXIT_CODE: ${{ steps.analyze.outputs.exit-code }}
+        REPORT_PATH: ${{ steps.analyze.outputs.report-path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      with:
+        script: |
+          const fs = require('fs');
+          const total = parseInt(process.env.TOTAL) || 0;
+          const blocker = parseInt(process.env.BLOCKER) || 0;
+          const major = parseInt(process.env.MAJOR) || 0;
+          const minor = parseInt(process.env.MINOR) || 0;
+          const info = parseInt(process.env.INFO) || 0;
+          const exitCode = process.env.EXIT_CODE;
+          const failOn = process.env.INPUT_FAIL_ON;
+          const reportPath = process.env.REPORT_PATH;
+
+          let status;
+          if (exitCode === '0') {
+            status = 'Passed';
+          } else if (exitCode === '1') {
+            status = 'Warnings (below threshold)';
+          } else {
+            status = 'Failed';
+          }
+
+          let comment = '## AccessLint Accessibility Report\n\n';
+          comment += `**Status:** ${status}\n`;
+          comment += `**Threshold:** \`--fail-on ${failOn}\`\n\n`;
+
+          if (total > 0) {
+            comment += '| Severity | Count |\n';
+            comment += '|----------|------:|\n';
+            if (blocker > 0) comment += `| Blocker | ${blocker} |\n`;
+            if (major > 0) comment += `| Major | ${major} |\n`;
+            if (minor > 0) comment += `| Minor | ${minor} |\n`;
+            if (info > 0) comment += `| Info | ${info} |\n`;
+            comment += `| **Total** | **${total}** |\n\n`;
+
+            // Top findings from the JSON report
+            if (fs.existsSync(reportPath)) {
+              try {
+                const findings = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+                if (findings.length > 0) {
+                  comment += '### Top Findings\n\n';
+                  const shown = findings.slice(0, 5);
+                  for (const f of shown) {
+                    const file = f.location.file.split('/').pop();
+                    const line = f.location.start_line;
+                    comment += `- **[${f.severity.toUpperCase()}]** ${f.title} — \`${file}:${line}\`\n`;
+                  }
+                  if (findings.length > 5) {
+                    comment += `\n_...and ${findings.length - 5} more findings._\n`;
+                  }
+                }
+              } catch (e) {
+                // JSON parse failure is non-fatal for the comment
+              }
+            }
+
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            comment += `\n[View full report](${runUrl})\n`;
+          } else {
+            comment += 'No accessibility issues found.\n';
+          }
+
+          comment += '\n---\n_Generated by [AccessLint](https://github.com/SyncTek-LLC/accesslint-action) GitHub Action_\n';
+
+          // Upsert: update existing bot comment or create new one
+          const { data: comments } = await github.rest.issues.listComments({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.issue.number
+          });
+
+          const marker = 'AccessLint Accessibility Report';
+          const existing = comments.find(c =>
+            c.user.type === 'Bot' && c.body.includes(marker)
+          );
+
+          if (existing) {
+            await github.rest.issues.updateComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: existing.id,
+              body: comment
+            });
+          } else {
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
+          }
+
+    # ------------------------------------------------------------------
+    # Step 6: Enforce threshold — exit with the correct code
+    # ------------------------------------------------------------------
+    - name: Enforce fail-on threshold
+      id: threshold
+      if: always()
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.analyze.outputs.exit-code }}
+      run: |
+        echo "exit-code=${EXIT_CODE}" >> "${GITHUB_OUTPUT}"
+        if [ "${EXIT_CODE}" = "2" ]; then
+          echo "::error::AccessLint found findings at or above the fail-on threshold"
+          exit 1
+        fi
