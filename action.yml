@@ -1,6 +1,6 @@
-name: 'AccessLint'
-description: 'Run AccessLint accessibility analysis on iOS Swift projects in CI. Supports Team tier cloud features.'
-author: 'AccessLint'
+name: 'Sqintr'
+description: 'Run Sqintr accessibility analysis on iOS Swift projects in CI. Supports Team tier cloud features.'
+author: 'Sqintr'
 
 branding:
   icon: 'eye'
@@ -16,14 +16,14 @@ inputs:
     required: false
     default: 'major'
   license-key:
-    description: 'AccessLint Team license key for cloud features'
+    description: 'Sqintr Team license key for cloud features'
     required: false
   api-url:
-    description: 'API endpoint (default: https://api.accesslint.app)'
+    description: 'API endpoint (default: https://api.sqintr.app)'
     required: false
-    default: 'https://api.accesslint.app'
+    default: 'https://api.sqintr.app'
   version:
-    description: 'AccessLint CLI version to install'
+    description: 'Sqintr CLI version to install'
     required: false
     default: 'latest'
 
@@ -54,9 +54,9 @@ runs:
   using: 'composite'
   steps:
     # ------------------------------------------------------------------
-    # Step 1: Install AccessLint CLI from GitHub Releases
+    # Step 1: Install Sqintr CLI from GitHub Releases
     # ------------------------------------------------------------------
-    - name: Install AccessLint CLI
+    - name: Install Sqintr CLI
       id: install
       shell: bash
       env:
@@ -64,45 +64,45 @@ runs:
       run: |
         set -euo pipefail
 
-        REPO="SyncTek-LLC/AccessLint-Distribution"
-        INSTALL_DIR="${RUNNER_TEMP}/accesslint-bin"
+        REPO="SyncTek-LLC/sqintr-distribution"
+        INSTALL_DIR="${RUNNER_TEMP}/sqintr-bin"
         mkdir -p "${INSTALL_DIR}"
 
         # Resolve version tag
         if [ "${INPUT_VERSION}" = "latest" ]; then
-          DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download/accesslint"
-          echo "Downloading latest AccessLint release..."
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download/sqintr"
+          echo "Downloading latest Sqintr release..."
         else
           # Normalise: accept both "1.3.0" and "v1.3.0"
           TAG="${INPUT_VERSION}"
           [[ "${TAG}" != v* ]] && TAG="v${TAG}"
-          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/accesslint"
-          echo "Downloading AccessLint ${TAG}..."
+          DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG}/sqintr"
+          echo "Downloading Sqintr ${TAG}..."
         fi
 
         # Download the universal macOS binary
-        HTTP_CODE=$(curl -sL -w '%{http_code}' -o "${INSTALL_DIR}/accesslint" "${DOWNLOAD_URL}")
+        HTTP_CODE=$(curl -sL -w '%{http_code}' -o "${INSTALL_DIR}/sqintr" "${DOWNLOAD_URL}")
         if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
-          echo "::error::Failed to download AccessLint binary (HTTP ${HTTP_CODE}) from ${DOWNLOAD_URL}"
+          echo "::error::Failed to download Sqintr binary (HTTP ${HTTP_CODE}) from ${DOWNLOAD_URL}"
           exit 1
         fi
 
-        chmod +x "${INSTALL_DIR}/accesslint"
+        chmod +x "${INSTALL_DIR}/sqintr"
 
         # Verify it executes
-        if ! "${INSTALL_DIR}/accesslint" --version 2>/dev/null; then
-          echo "::warning::Could not verify AccessLint version (binary may still be functional)"
+        if ! "${INSTALL_DIR}/sqintr" --version 2>/dev/null; then
+          echo "::warning::Could not verify Sqintr version (binary may still be functional)"
         fi
 
         # Add to PATH for subsequent steps
         echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
         echo "install-dir=${INSTALL_DIR}" >> "${GITHUB_OUTPUT}"
-        echo "AccessLint installed to ${INSTALL_DIR}"
+        echo "Sqintr installed to ${INSTALL_DIR}"
 
     # ------------------------------------------------------------------
     # Step 2: Run analysis
     # ------------------------------------------------------------------
-    - name: Run AccessLint Analysis
+    - name: Run Sqintr Analysis
       id: analyze
       shell: bash
       env:
@@ -111,11 +111,11 @@ runs:
       run: |
         set -euo pipefail
 
-        REPORT_DIR="${GITHUB_WORKSPACE}/accesslint-reports"
+        REPORT_DIR="${GITHUB_WORKSPACE}/sqintr-reports"
         mkdir -p "${REPORT_DIR}"
 
         # Build the command
-        CMD=( accesslint analyze )
+        CMD=( sqintr analyze )
         CMD+=( --path "${INPUT_PATH}" )
         CMD+=( --format json )
         CMD+=( --format md )
@@ -156,9 +156,9 @@ runs:
         echo "Analysis complete: ${TOTAL} findings (${BLOCKER} blocker, ${MAJOR} major, ${MINOR} minor, ${INFO} info)"
 
     # ------------------------------------------------------------------
-    # Step 3: Push findings to AccessLint Cloud (Team tier)
+    # Step 3: Push findings to Sqintr Cloud (Team tier)
     # ------------------------------------------------------------------
-    - name: Push findings to AccessLint Cloud
+    - name: Push findings to Sqintr Cloud
       if: inputs.license-key != ''
       shell: bash
       env:
@@ -173,11 +173,11 @@ runs:
           exit 0
         fi
 
-        echo "Pushing findings to AccessLint Cloud..."
+        echo "Pushing findings to Sqintr Cloud..."
 
         # Use the CLI's built-in team push if available, fall back to direct API call
-        if accesslint team push --help >/dev/null 2>&1; then
-          accesslint team push \
+        if sqintr team push --help >/dev/null 2>&1; then
+          sqintr team push \
             --findings "${REPORT_PATH}" \
             --license-key "${INPUT_LICENSE_KEY}" \
             --api-url "${INPUT_API_URL}" \
@@ -205,7 +205,7 @@ runs:
         PAYLOAD
           )
           if [ "${HTTP_CODE}" -ge 200 ] && [ "${HTTP_CODE}" -lt 300 ]; then
-            echo "Findings pushed to AccessLint Cloud successfully"
+            echo "Findings pushed to Sqintr Cloud successfully"
           else
             echo "::warning::Cloud push returned HTTP ${HTTP_CODE} (non-fatal)"
             cat /tmp/push-response.json 2>/dev/null || true
@@ -231,7 +231,7 @@ runs:
         set -euo pipefail
 
         {
-          echo "## AccessLint Accessibility Report"
+          echo "## Sqintr Accessibility Report"
           echo ""
 
           # Status badge
@@ -271,7 +271,7 @@ runs:
 
           echo ""
           echo "---"
-          echo "_Generated by [AccessLint](https://github.com/SyncTek-LLC/accesslint-action) GitHub Action_"
+          echo "_Generated by [Sqintr](https://github.com/SyncTek-LLC/sqintr-action) GitHub Action_"
         } >> "${GITHUB_STEP_SUMMARY}"
 
     # ------------------------------------------------------------------
@@ -310,7 +310,7 @@ runs:
             status = 'Failed';
           }
 
-          let comment = '## AccessLint Accessibility Report\n\n';
+          let comment = '## Sqintr Accessibility Report\n\n';
           comment += `**Status:** ${status}\n`;
           comment += `**Threshold:** \`--fail-on ${failOn}\`\n\n`;
 
@@ -350,7 +350,7 @@ runs:
             comment += 'No accessibility issues found.\n';
           }
 
-          comment += '\n---\n_Generated by [AccessLint](https://github.com/SyncTek-LLC/accesslint-action) GitHub Action_\n';
+          comment += '\n---\n_Generated by [Sqintr](https://github.com/SyncTek-LLC/sqintr-action) GitHub Action_\n';
 
           // Upsert: update existing bot comment or create new one
           const { data: comments } = await github.rest.issues.listComments({
@@ -359,7 +359,7 @@ runs:
             issue_number: context.issue.number
           });
 
-          const marker = 'AccessLint Accessibility Report';
+          const marker = 'Sqintr Accessibility Report';
           const existing = comments.find(c =>
             c.user.type === 'Bot' && c.body.includes(marker)
           );
@@ -392,6 +392,6 @@ runs:
       run: |
         echo "exit-code=${EXIT_CODE}" >> "${GITHUB_OUTPUT}"
         if [ "${EXIT_CODE}" = "2" ]; then
-          echo "::error::AccessLint found findings at or above the fail-on threshold"
+          echo "::error::Sqintr found findings at or above the fail-on threshold"
           exit 1
         fi

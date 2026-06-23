@@ -1,13 +1,13 @@
-# AccessLint GitHub Action
+# Sqintr GitHub Action
 
-Run [AccessLint](https://accesslint.app) accessibility analysis on iOS Swift projects in CI.
+Run [Sqintr](https://sqintr.app) accessibility analysis on iOS Swift projects in CI.
 
 Checks SwiftUI and UIKit source files against 25 WCAG-mapped accessibility rules. Reports findings with line numbers, severity, fix suggestions, and WCAG success criteria.
 
 ## Usage
 
 ```yaml
-- uses: SyncTek-LLC/accesslint-action@v1
+- uses: SyncTek-LLC/sqintr-action@v1
   with:
     path: './Sources'
     fail-on: 'major'
@@ -16,11 +16,11 @@ Checks SwiftUI and UIKit source files against 25 WCAG-mapped accessibility rules
 ### With Team tier (cloud baselines + PR comments)
 
 ```yaml
-- uses: SyncTek-LLC/accesslint-action@v1
+- uses: SyncTek-LLC/sqintr-action@v1
   with:
     path: './Sources'
     fail-on: 'major'
-    license-key: ${{ secrets.ACCESSLINT_LICENSE_KEY }}
+    license-key: ${{ secrets.SQINTR_LICENSE_KEY }}
 ```
 
 ## Inputs
@@ -29,8 +29,8 @@ Checks SwiftUI and UIKit source files against 25 WCAG-mapped accessibility rules
 |-------|-------------|---------|
 | `path` | Path to analyze | `.` |
 | `fail-on` | Minimum severity to fail on (`blocker`, `major`, `minor`, `info`) | `major` |
-| `license-key` | AccessLint Team license key for cloud features | |
-| `api-url` | API endpoint | `https://api.accesslint.app` |
+| `license-key` | Sqintr Team license key for cloud features | |
+| `api-url` | API endpoint | `https://api.sqintr.app` |
 | `version` | CLI version to install | `latest` |
 
 ## Outputs
@@ -53,5 +53,5 @@ Checks SwiftUI and UIKit source files against 25 WCAG-mapped accessibility rules
 
 ## Links
 
-- [AccessLint](https://accesslint.app)
-- [Documentation](https://accesslint.app/docs.html)
+- [Sqintr](https://sqintr.app)
+- [Documentation](https://sqintr.app/docs.html)
